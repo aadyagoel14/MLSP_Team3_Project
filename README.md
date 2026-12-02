@@ -1,4 +1,4 @@
-# Forecasting Daily POGOH Ridership and Detecting Anomalous Days (Team 3)
+# Predicting Visitor Demand in Pittsburgh: Forecasting Daily Bikeshare Ridership and Detecting Anomalous Days (Team 3)
 
 Aadya Goel, Amisha Dhawan, Ziyue Qiu. One README for the whole project: midterm work, final-stage work, and clearly marked slots for the DSP models that are still being finished.
 
