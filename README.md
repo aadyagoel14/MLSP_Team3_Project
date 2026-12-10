@@ -82,8 +82,6 @@ data/raw/events/     downtown_events.csv  <- 43 verified events (see section 9)
 data/processed/      daily_panel_features.csv  <- the modeling table
 results/             main-run metrics, predictions, anomaly tables (CSV)
 figures/             eda/  spectral/  baselines/  xgb/  importance/  anomalies/
-results_events/      events-run outputs (Sec. 9.5)
-figures_events/      events-run figures
 ```
 
 ```
