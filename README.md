@@ -8,19 +8,19 @@ Status: last updated Dec 1, 2026. Numbers come from real runs on the full data u
 
 ## 0. Status at a glance
 
-| Part | Status | Owner |
-|---|---|---|
-| Data download, cleaning, merge (01 to 03) | Done | Aadya |
-| Spectral analysis, EDA, closure features (03b, 03c, 04) | Done | Aadya |
-| Metrics helper (`metrics.py`) | Done | Aadya |
-| Midterm report | Done (`midterm_report.tex`, `references.bib`) | Team |
-| **DSP models: order selection, ARX / ARMAX / ARIMAX / SARIMAX (05a, 05)** | **Midterm version done; re-tune and SARIMAX in progress, expected Dec 2** | DSP owner (partner) |
-| XGBoost forecast (06) | Done | Aadya |
-| Ablation, importance, SHAP (07) | Done (DSP half to be re-run after the DSP re-tune) | Aadya |
-| Anomaly detection (08) | Done (robustness variants **(not run)**) | Aadya |
-| Per-station anomalies (09) | Written and tested on synthetic data only, **(not run on real data)** | Aadya |
-| Events data (`downtown_events.csv`) | **Empty. Biggest data gap** | Open |
-| Final report | Not started | Team |
+| Part | Status |
+|---|---|
+| Data download, cleaning, merge (01 to 03) | Done | 
+| Spectral analysis, EDA, closure features (03b, 03c, 04) | Done | 
+| Metrics helper (`metrics.py`) | Done | 
+| Midterm report | Done (`midterm_report.tex`, `references.bib`) |
+| **DSP models: order selection, ARX / ARMAX / ARIMAX / SARIMAX (05a, 05)** | **Midterm version done; re-tune and SARIMAX in progress, expected Dec 2** | 
+| XGBoost forecast (06) | Done | 
+| Ablation, importance, SHAP (07) | Done (DSP half to be re-run after the DSP re-tune) | 
+| Anomaly detection (08) | Done (robustness variants **(not run)**) | 
+| Per-station anomalies (09) | Written and tested on synthetic data only, **(not run on real data)** |
+| Events data (`downtown_events.csv`) | **Empty. Biggest data gap** | 
+| Final report | Not started |
 
 ---
 
