@@ -1,0 +1,25 @@
+model,regressor,coef,std_err
+"ARMAX(9,2) + closures",temperature_2m_mean,21.023507395386165,1.7319310105065104
+"ARMAX(9,2) + closures",precipitation_sum,-11.728301813630033,0.5321404610141296
+"ARMAX(9,2) + closures",snowfall_sum,-13.825784725727264,14.73731859279944
+"ARMAX(9,2) + closures",windspeed_10m_max,-4.317941975791393,1.003470169023933
+"ARMAX(9,2) + closures",is_weekend,-74.3202097064469,23.212275038913234
+"ARMAX(9,2) + closures",is_holiday,-8.192833400783503,27.39290390729753
+"ARMAX(9,2) + closures",closure_permits_active,-1.1974368173117766,1.1086357422199447
+"ARMAX(9,2) + closures",closure_permits_started,0.5103348143995476,0.6151475293828685
+"ARMAX(9,2) + closures",closure_segments,1.7532747741226158,1.074365734780754
+"ARMAX(9,2) + closures",closure_miles,-8.10647121448488,11.906063256019536
+"ARMAX(9,2) + closures",closure_segments_full,0.4305010304560076,2.22201774082767
+"ARMAX(9,2) + closures",closure_miles_full,-20.882153021334602,30.535276714560048
+"ARIMAX(8,1,2) + closures",temperature_2m_mean,21.045900364174816,1.7145528045718939
+"ARIMAX(8,1,2) + closures",precipitation_sum,-11.72728094959801,0.5222064939455204
+"ARIMAX(8,1,2) + closures",snowfall_sum,-13.875263974063293,14.405225132925327
+"ARIMAX(8,1,2) + closures",windspeed_10m_max,-4.324681729700844,0.9949632144583785
+"ARIMAX(8,1,2) + closures",is_weekend,-74.04047322466889,22.969768488887432
+"ARIMAX(8,1,2) + closures",is_holiday,-8.762463745454472,27.606592104220308
+"ARIMAX(8,1,2) + closures",closure_permits_active,-1.2904192776580385,1.1014852562327964
+"ARIMAX(8,1,2) + closures",closure_permits_started,0.5361914095608851,0.6092356339366943
+"ARIMAX(8,1,2) + closures",closure_segments,1.7468069923586316,1.0709240859138498
+"ARIMAX(8,1,2) + closures",closure_miles,-7.642741642176671,11.888529534269454
+"ARIMAX(8,1,2) + closures",closure_segments_full,0.42377960413821864,2.2184745262319367
+"ARIMAX(8,1,2) + closures",closure_miles_full,-21.245034731314348,30.431066118527436
