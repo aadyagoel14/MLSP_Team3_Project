@@ -1,0 +1,594 @@
+% Final report, formatted with the ICIP-2022 template; to be used with:
+%          spconf.sty  - ICASSP/ICIP LaTeX style file, and
+%          IEEEbib.bst - IEEE bibliography style file.
+% Also needed: references.bib and the figures/ folder (as in the repository).
+% --------------------------------------------------------------------------
+\documentclass{article}
+\usepackage{spconf,amsmath,graphicx}
+\usepackage{booktabs}
+\usepackage{url}
+\usepackage{xcolor}
+
+\def\x{{\mathbf x}}
+\def\L{{\cal L}}
+
+% Figure helper: includes the image if it exists, otherwise a placeholder box
+\newcommand{\safefig}[2]{%
+  \IfFileExists{#1}%
+    {\includegraphics[width=#2]{#1}}%
+    {\fbox{\parbox{#2}{\centering\vspace{0.8cm}\textcolor{red}{Missing: \detokenize{#1}}\vspace{0.8cm}}}}%
+}
+
+% Title.
+% ------
+\title{PREDICTING VISITOR DEMAND IN PITTSBURGH: FORECASTING DAILY BIKESHARE RIDERSHIP AND DETECTING ANOMALOUS DAYS}
+%
+\name{Team 3: Aadya Goel, Amisha Dhawan, Ziyue Qiu}
+\address{Final Project Report, 11-755 Machine Learning for Signal Processing}
+%
+\begin{document}
+\pagestyle{plain}
+%
+\maketitle
+%
+\begin{abstract}
+We forecast daily system-wide ridership of POGOH, Pittsburgh's bikeshare system, and flag days that break the forecast. On the last 12 months of data (Nov.\ 2025 to Oct.\ 2026) a same-weekday forecast has a mean absolute error (MAE) of 434 trips per day. Regression models with ARMA errors (our DSP baselines) cut this to about 224, and a tuned XGBoost model with a rescaled target reaches 223, a statistical tie (weighted MAPE 14.2\%). The families are complementary: XGBoost is better in summer and fall, the linear models in winter and spring. Recent demand matters most, followed by weather, worth about 47 to 48 trips of MAE in both families; street closures add no measurable accuracy. A separate test of 43 verified downtown events (Sec.~\ref{sec:events}) finds that they add almost no forecast accuracy ($+0.7$ trips of MAE) but are over-represented among anomalous days ($p=0.011$). A robust residual detector (median and MAD, three robust standard deviations) flags 28 of 365 test days, concentrated in snow and extreme cold, plus a few surges examined as case studies.
+GitHub link for reproducibility: \url{https://github.com/aadyagoel14/MLSP_Team3_Project}.
+\end{abstract}
+%
+\begin{keywords}
+Bikeshare, demand forecasting, ARMAX, XGBoost, anomaly detection
+\end{keywords}
+
+
+%
+\section{INTRODUCTION}
+\label{sec:intro}
+
+Bikeshare demand swings with weekday patterns, season, weather and city events. Operators who can predict daily demand can rebalance bikes and schedule maintenance ahead of time, and those who can spot days that break the pattern can tell a real event or storm from a data or service problem. We treat trip starts as a measure of visitor demand: how many people travel to and from places such as downtown, universities and parks on a given day.
+
+\textbf{Problem.} Given the daily history of POGOH trips and exogenous information (weather, calendar, street closures), (i) forecast next-day system-wide trips and (ii) identify days whose ridership departs sharply from the forecast, and explain them. The project combines temporal forecasting and anomaly detection with event analysis.
+
+\textbf{Contributions.}
+(1) A cleaned, merged daily panel of 1,644 days (May 2022 to Oct.\ 2026) from trips, weather and closures; a hand-verified table of 43 downtown events, tested separately (Secs.~\ref{sec:features} and~\ref{sec:events}).
+(2) A spectral and autocorrelation analysis that sets the DSP baseline orders (Sec.~\ref{sec:spectral}).
+(3) Eleven baseline models, a same-weekday reference, and a gradient-boosted model whose rescaled target lets trees forecast a series that grew sixfold (Secs.~\ref{sec:models}--\ref{sec:results}).
+(4) Ablation, permutation importance and TreeSHAP analysis of what drives ridership in both families (Sec.~\ref{sec:drivers}).
+(5) A robust anomaly detector with context checks, enrichment tests and case studies (Sec.~\ref{sec:anomaly}).
+
+\section{RELATION TO PRIOR WORK}
+\label{sec:related}
+
+\textbf{Bikeshare as a testbed.} Fanaee-T and Gama \cite{fanaee2014} built an event-labelling system that combines an ensemble of anomaly detectors with background knowledge, using the usage log of a real bike-sharing system. Their dataset is widely used both for regression of rental counts and for detecting anomalous days tied to real events, the same dual structure as this project.
+
+\textbf{Forecasting methods.} A Seoul dissertation compares parametric econometric methods with machine-learning approaches for bike demand \cite{salerno2024}, and a San Francisco thesis compares SARIMA, Theta and Prophet \cite{eid2026}; both motivate ARIMA-family models as an interpretable baseline. Energy-demand studies, which share the daily, weather-sensitive structure of bikeshare demand, report that gradient-boosted trees outperform ARIMA-style models across horizons, and a hybrid Transformer and XGBoost model for electricity demand combines weather, calendar and lagged-demand features as we do \cite{ghanavati2026}. Marginal-effect analysis of a boosted model on Capital Bikeshare data associates $1\,^{\circ}$C with about 2.4 more rides and rain with about 55 fewer rides \cite{bean2021}; we use this only for the expected sign of the weather effects.
+
+Additional bikeshare forecasting studies explore a range of statistical and machine-learning approaches. Sohrabi et al. use a generalized extreme-value count model for real-time demand prediction \cite{sohrabi2020}, while Yang et al. incorporate built-environment and weather variables into short-term dockless bikeshare forecasts \cite{yang2023}. Peláez-Rodríguez et al. compare machine-learning and deep-learning approaches for multivariate demand forecasting \cite{pelaez2024}, and Torres et al. investigate machine-learning techniques for forecasting bikeshare usage to support sustainable urban mobility \cite{torres2024}.
+
+\textbf{Anomaly detection and event attribution.} Zhou \emph{et al.}~\cite{zhou2016} split urban traffic into an expected component and sparse anomalies using stable principal component pursuit, then link segment-level anomalies in time and space into events. We use a simpler median and MAD residual rule but keep the same expected-plus-anomaly idea. Bachechi \emph{et al.}\ \cite{bachechi2022} apply RobustSTL, with a robust scaler on the residuals, to traffic-sensor streams. Lemaire \emph{et al.}\ \cite{lemaire2024} use mobile-phone network data in Paris to detect catastrophic and non-catastrophic events, and find that some anomalies are felt tens of kilometres away while others stay local, which motivates our per-station check of whether a flagged day is citywide or local. More recently, Isgandarov et al. investigate explainable anomaly detection in shared mobility systems, highlighting the relevance of interpretable anomaly analysis in transportation applications \cite{isgandarov2025}.
+
+\textbf{Methodological background.} Regression with ARMA or ARIMA errors follows the Box--Jenkins tradition \cite{box2015}. Hyndman and Koehler \cite{hyndman2006} show that percentage errors are unstable when actual values are near zero, and Kolassa and Schütz \cite{kolassa2007} show that the ratio of the mean absolute deviation to the mean, which equals our WMAPE, avoids this.
+
+\section{DATA AND PREPROCESSING}
+\label{sec:data}
+
+The cleaned panel holds 1,644 daily observations from 2 May 2022 to 31 Oct.\ 2026, with no missing days or values. Sources:
+\emph{POGOH trip data} (WPRDC, 54 monthly files, 1,876,752 raw records; the earliest file is May 2022, not April 2022 as noted in the proposal feedback);
+\emph{weather} (Open-Meteo: daily mean, maximum and minimum temperature, precipitation, snowfall and maximum wind speed);
+\emph{street closures} (WPRDC DOMI Street Closures: permit-level closures with dates and road-segment geometry, Sec.~\ref{sec:features});
+\emph{downtown events} (43 major events hand-compiled from official team, venue and city schedules and press releases: Steelers home games, the NFL Draft, the Pittsburgh Marathon, Anthrocon, Picklesburgh and others, Sec.~\ref{sec:features}). Data URLs: \url{data.wprdc.org/dataset/pogoh-trip-data}, \url{data.wprdc.org/dataset/street-closures}, \url{open-meteo.com}.
+
+\subsection{Cleaning}
+We harmonised the column layout across monthly files, dropped records with an invalid start time, removed duplicates, and removed implausible durations (under 1 minute or over 24 hours). About 6.4\% of records were removed, almost all by the duration filter (Table~\ref{tab:cleaning}). Records were aggregated into daily system-wide trip starts and trip starts at the 10 busiest stations, with calendar flags (day of week, month, weekend, US holiday) and weather merged by date. Daily trips average 1,068 (median 931, minimum 3, maximum 3,991).
+
+\begin{table}[htb]
+\centering\small
+\caption{Cleaning steps and records remaining.}\label{tab:cleaning}
+\begin{tabular}{lrr}
+\toprule
+Step & Remaining & Removed \\
+\midrule
+Raw records & 1,876,752 & --- \\
+Valid start time & 1,876,747 & 5 \\
+De-duplication & 1,876,230 & 517 \\
+Duration 1 min--24 h & 1,755,478 & 120,752 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Train, validation and test split}
+\label{sec:split}
+All models use one chronological split; nothing is shuffled. The training set is 2 May 2022 to 31 Oct.\ 2025 (1,279 days) and the test set is 1 Nov.\ 2025 to 31 Oct.\ 2026 (365 days), so the test year contains each season once. For XGBoost tuning only, the last training year (Nov.\ 2024 to Oct.\ 2025) is held out as validation; the test year is never used for tuning.
+
+\section{EXPLORATORY ANALYSIS}
+\label{sec:eda}
+
+Ridership has grown roughly sixfold since launch, follows a strong annual cycle, shows only a weak weekly pattern, and drops sharply on snowy days (Figs.~\ref{fig:overview}--\ref{fig:weather}).
+
+\begin{figure}[htb]
+\centering
+\safefig{figures/eda/01_overview_growth.png}{\columnwidth}
+\caption{Daily POGOH trips with 7-day and 30-day centred means (top) and the 365-day trailing mean (bottom).}\label{fig:overview}
+\end{figure}
+
+\textbf{Growth.} Mean daily trips rose every year (Table~\ref{tab:yearly}), so the level is not stationary. The first months are a launch ramp-up, which is the reason XGBoost uses a rescaled target (Sec.~\ref{sec:models}).
+
+\begin{table}[htb]
+\centering\small
+\caption{Mean daily trips by calendar year.}\label{tab:yearly}
+\begin{tabular}{lrr}
+\toprule
+Year & Days & Mean trips/day \\
+\midrule
+2022 (from May) & 244 & 267 \\
+2023 & 365 & 544 \\
+2024 & 366 & 1,206 \\
+2025 & 365 & 1,499 \\
+2026 (to Oct.) & 304 & 1,656 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htb]
+\centering
+\safefig{figures/eda/02_monthly_by_year.png}{0.95\columnwidth}
+\caption{Monthly trips, one line per year.}\label{fig:monthly}
+\end{figure}
+
+\textbf{Weekly pattern.} The weekly swing is modest: mean trips are highest on Thursdays (1,133) and lowest on Sundays (924), about 20\% lower (Fig.~\ref{fig:dowmonth}). The weekend flag correlates only $-0.07$ with daily trips, which fits the busiest stations being in the university area.
+
+\begin{figure}[htb]
+\centering
+\safefig{figures/eda/03_dow_month_boxplots.png}{\columnwidth}
+\caption{Daily trips by day of week (left) and by month (right).}\label{fig:dowmonth}
+\end{figure}
+
+\textbf{Weather.} Days with any snowfall average 519 trips against 1,130 without (168 snow days); days with more than 1~mm of precipitation average 967 against 1,134 on drier days. Correlations with daily trips are $+0.32$ for mean temperature, $-0.21$ for wind speed, $-0.12$ for snowfall and $-0.10$ for precipitation (Fig.~\ref{fig:weather}). Part of the snow effect is simply winter, so the models, not these raw averages, have to separate the two.
+
+\begin{figure}[htb]
+\centering
+\safefig{figures/eda/06_weather_scatter.png}{\columnwidth}
+\caption{Daily trips against temperature, precipitation, snowfall and wind speed.}\label{fig:weather}
+\end{figure}
+
+\textbf{Stations.} Each of the 10 busiest stations correlates between 0.75 and 0.95 with the system total. S~Bouquet Ave \& Sennott St is the busiest (161,913 trip starts), followed by N~Dithridge St \& Centre Ave (105,268) and Boulevard of the Allies \& Parkview Ave (103,117) (Fig.~\ref{fig:stations}).
+
+\begin{figure}[htb]
+\centering
+\safefig{figures/eda/08_top_stations.png}{\columnwidth}
+\caption{Top 10 stations by total trip starts (left) and 30-day mean for the top 5 (right).}\label{fig:stations}
+\end{figure}
+
+\subsection{Closure and event features}
+\label{sec:features}
+The DOMI dataset has one row per road segment of each permit (74,554 rows, 54,415 permits, 13,563 segments with line geometry). Each permit is expanded over its active days to give daily features: active and newly started permits, closed segments and miles, and the same for full closures. Many permits last for months or years (median 31 days, maximum 1,593) and act as background, so we keep only permits of 30 days or less (27,285 permits). On a typical day this gives about 158 active permits, 199 closed segments and 15 closed miles.
+
+These features correlate 0.40 to 0.45 with daily trips. We do not read this as causal: closures and ridership both grew and both peak in construction season. The models test them alongside trend and seasonal terms (Sec.~\ref{sec:drivers}).
+
+\textbf{Events.} The Downtown Pittsburgh Partnership calendar has no bulk download or API, so we compiled our own list of 43 major downtown events, each checked against an official schedule or press release: Steelers home games for 2022 to 2026 and the January 2026 playoff game, the NFL Draft, the Pittsburgh Marathon, Light Up Night, Anthrocon, Picklesburgh and a few conventions and tournaments. Events longer than seven days are excluded (this drops the Three Rivers Arts Festival), and Pirates and Penguins games are not included. From the list we build four daily features: event indicator, major-event indicator and the two counts. About 3\% of days have an event. The main results in Secs.~\ref{sec:results}--\ref{sec:anomaly} are computed without these features; Sec.~\ref{sec:events} tests them in a separate run.
+
+\section{SPECTRAL AND AUTOCORRELATION ANALYSIS}
+\label{sec:spectral}
+
+The spectrum is dominated by annual and semi-annual cycles, with a small but real weekly component, and one difference makes the series stationary.
+
+\textbf{Periodogram.} We computed a periodogram of daily trips (linear detrend, Hann window; Fig.~\ref{fig:periodogram}). The strongest peaks are at 183 days (relative power 1.00) and 329 days (0.77), the semi-annual and annual cycles; the 329-day peak is mixed with the growth trend since 4.5 years of data limit frequency resolution. A smaller peak sits at exactly 7.0 days (relative power 0.035), a weekly cycle much weaker than the seasonal one. The annual cycle is too long for a seasonal ARIMA term, so the models capture it through the weather regressors (and XGBoost through month and day-of-year terms).
+
+\begin{figure}[htb]
+\centering
+\safefig{figures/spectral/periodogram.png}{\columnwidth}
+\caption{Periodogram of daily trips against frequency (left) and period (right). Dashed lines mark the weekly and annual frequencies.}\label{fig:periodogram}
+\end{figure}
+
+\textbf{Stationarity.} Augmented Dickey--Fuller tests show the raw level is borderline non-stationary and a single first difference or weekly seasonal difference removes the problem (Table~\ref{tab:adf}), so $d=1$ suffices.
+
+\begin{table}[htb]
+\centering\small
+\caption{Augmented Dickey--Fuller tests on daily trips.}\label{tab:adf}
+\begin{tabular}{lrr}
+\toprule
+Series & ADF stat. & $p$-value \\
+\midrule
+Raw daily trips & $-2.75$ & 0.066 \\
+First difference & $-9.46$ & $<0.001$ \\
+Seasonal diff.\ (lag 7) & $-8.23$ & $<0.001$ \\
+Seasonal and first diff. & $-12.49$ & $<0.001$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Order selection.} Using only training data, we count the consecutive lags from lag 1 outside the 95\% band $\pm 1.96/\sqrt{n}$ ($\pm 0.055$; Fig.~\ref{fig:acfpacf}). For the raw series the PACF is outside the band for lags 1 to 9 ($p=9$), while the slowly decaying ACF gives no $q$. For the first difference the PACF gives $p=8$ and the ACF $q=2$. The models without differencing use $(p,q)=(9,2)$ and the differenced model $(8,1,2)$; each family is also fitted with $(1,1)$ for comparison. The differenced ACF still shows spikes at lags 7, 14, 21 and 28, which motivates a weekly seasonal term.
+
+\begin{figure}[htb]
+\centering
+\safefig{figures/baselines/acf_pacf_train.png}{\columnwidth}
+\caption{ACF and PACF of the raw (top) and first-differenced (bottom) daily trips, training set only. The band is $\pm 1.96/\sqrt{n}$.}\label{fig:acfpacf}
+\end{figure}
+
+\section{MODELS AND PERFORMANCE METRICS}
+\label{sec:models}
+
+\subsection{Evaluation protocol and metrics}
+\label{sec:metrics}
+Forecasts are one-step-ahead over the test year. Parameters are estimated once on the training set and never updated. The forecast for day $t$ uses the actual trips up to day $t-1$ and, for models with regressors, the observed weather, calendar and closure values of day $t$, so observed weather stands in for a weather forecast (all models get the same advantage). With actual $y_t$ and forecast $\hat y_t$ over $n$ test days we report
+\begin{align}
+  \mathrm{MAE} &= \tfrac{1}{n}\textstyle\sum_t |y_t-\hat y_t|,\\
+  \mathrm{RMSE} &= \sqrt{\tfrac{1}{n}\textstyle\sum_t (y_t-\hat y_t)^2},\\
+  \mathrm{MAPE} &= \tfrac{100}{n}\textstyle\sum_t \tfrac{|y_t-\hat y_t|}{\max(y_t,1)},\\
+  \mathrm{WMAPE} &= 100\,\tfrac{\sum_t |y_t-\hat y_t|}{\sum_t |y_t|}.
+\end{align}
+MAE is in trips per day; RMSE penalises large misses; MAPE is reported for completeness but is dominated by a few very low-volume winter days \cite{hyndman2006}, so \textbf{WMAPE}, equal to the MAD/mean ratio \cite{kolassa2007}, is our headline percentage error. All metrics are also computed by season (winter: Dec--Feb, spring: Mar--May, summer: Jun--Aug, fall: Sep--Nov). For anomaly detection we additionally use the flag rate, episode count and Fisher-exact enrichment of flags in weather and calendar contexts (Sec.~\ref{sec:anomaly}).
+
+\subsection{Baselines: same weekday and DSP regression models}
+
+The reference forecast predicts each day with the trip count of the same weekday one week earlier. The DSP baselines are AR, ARMA, ARX, ARMAX and ARIMAX models, fitted with \texttt{statsmodels} and the Powell optimizer. Models with exogenous regressors are linear regressions with AR, ARMA or ARIMA errors $u_t$,
+\begin{equation}
+  y_t = c + \boldsymbol{\beta}^{\top}\mathbf{x}_t + u_t.
+\end{equation}
+The six regressors are mean temperature, precipitation, snowfall, maximum wind speed, a weekend flag and a holiday flag. The ARIMAX models drop $c$, since a constant cannot be estimated after differencing. Each family is fitted with the smallest orders and with the orders read from the ACF and PACF: AR(1) and AR(9), ARMA(1,1) and ARMA(9,2), ARX(1) and ARX(9), ARMAX(1,1) and ARMAX(9,2), ARIMAX(1,1,1) and ARIMAX(8,1,2).
+
+We did not fit a SARIMAX model with weekly period 7, which the midterm plan listed. The weekly cycle is weak (7-day periodogram peak at 3.5\% of the strongest peak), and the AR(9) and ARIMAX(8,1,2) orders already reach back past lag 7.
+
+\subsection{Advanced model: gradient-boosted trees}
+\label{sec:xgb}
+Our advanced model is XGBoost \cite{chen2016xgboost} on lagged demand, calendar, weather and closure features, with three design choices that make it fit this series.
+
+\textbf{Ratio target.} Trips grew from about 270 to about 1,650 per day, and trees cannot predict above what they saw in training, so a level target would cap the test-year forecasts. The model instead predicts $y_t / b_t$, where $b_t$ is the mean of the previous 28 days, and the forecast is $\hat y_t = b_t\cdot \hat r_t$. Lag and rolling features are divided by the same $b_t$, so every feature is scale-free. Training uses sample weights proportional to $b_t^2$, so the squared-error objective equals the squared error in trips, not in ratio units.
+
+\textbf{Features (25).} Seven lag features (trips 1, 2, 7, 14 and 28 days ago, a 7-day rolling mean and standard deviation), six calendar features (day of week, month, weekend, holiday, sine and cosine of day of year), six weather features (temperature, precipitation, snowfall, wind, previous-day rain, 3-day snow sum) and six closure features. Per-station trip columns are excluded because same-day station counts add up to the target (leakage), and the calendar year is excluded because trees cannot extrapolate it. The main model uses no event features (they are tested separately in Sec.~\ref{sec:events}), and the constant column \texttt{closure\_any} is dropped automatically.
+
+\textbf{Tuning.} Random search over 40 configurations scored by validation MAE in trips (Sec.~\ref{sec:split}), with early stopping. The best configuration has maximum depth 4, learning rate 0.03, minimum child weight 20, subsample 0.6, column subsample 1.0, $\ell_2$ penalty 0.1, $\ell_1$ penalty 0.1, $\gamma=0.5$ and 179 trees (validation MAE 196.6). The model is then refit on training plus validation and scored once on the test year.
+
+\section{FORECASTING RESULTS}
+\label{sec:results}
+
+\subsection{Overall accuracy}
+Every model beats the same-weekday forecast, regressors help far more than longer lags, and XGBoost ties the best DSP models rather than beating them (Table~\ref{tab:results}, Fig.~\ref{fig:forecast}).
+
+\begin{table}[htb]
+\centering\small
+\caption{Test-year accuracy (Nov.\ 2025 to Oct.\ 2026, 365 days, one-step-ahead). Best value per column in bold.}\label{tab:results}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrrrr}
+\toprule
+Model & MAE & RMSE & MAPE & WMAPE \\
+ & (trips) & (trips) & (\%) & (\%) \\
+\midrule
+Same weekday   & 433.9 & 582.7 & 94.6 & 27.5 \\
+AR(1)          & 291.2 & 390.3 & \textbf{29.8} & 18.5 \\
+AR(9)          & 277.8 & 366.7 & 42.1 & 17.6 \\
+ARMA(1,1)      & 285.8 & 379.0 & 39.3 & 18.1 \\
+ARMA(9,2)      & 272.4 & 360.9 & 44.3 & 17.3 \\
+ARX(1)         & 239.2 & 318.3 & 40.4 & 15.2 \\
+ARX(9)         & 228.8 & 304.5 & 46.1 & 14.5 \\
+ARMAX(1,1)     & 229.3 & 308.5 & 44.3 & 14.5 \\
+ARMAX(9,2)     & 224.5 & \textbf{298.4} & 44.9 & 14.24 \\
+ARIMAX(1,1,1)  & 229.5 & 305.9 & 45.0 & 14.6 \\
+ARIMAX(8,1,2)  & 224.3 & 299.4 & 45.2 & 14.23 \\
+\midrule
+\textbf{XGBoost} & \textbf{223.2} & 304.7 & 46.1 & \textbf{14.16} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{enumerate}
+  \item \textbf{Regressors matter most.} Adding weather and calendar regressors to AR(9) lowers MAE from 277.8 to 228.8 (18\%); from ARMA(9,2) to ARMAX(9,2) from 272.4 to 224.5 (18\%).
+  \item \textbf{Longer lags add little once regressors are in.} ARX(1) has MAE 239.2 against 224.5 for ARMAX(9,2) (6\%), and differencing does not help: ARIMAX(8,1,2) and ARMAX(9,2) are within 0.2 trips.
+  \item \textbf{XGBoost ties the best DSP models.} It cuts same-weekday MAE by 49\% (433.9 to 223.2, WMAPE 27.5\% to 14.2\%), but its gain over ARMAX(9,2) and ARIMAX(8,1,2) is about one trip (0.5\%), inside the seed-to-seed standard deviation of 3 to 4 trips (Sec.~\ref{sec:drivers}), and its RMSE is worse (304.7 against 298.4). We expected the nonlinear model to win; on this data it does not, overall.
+  \item \textbf{MAPE misleads here.} It ranks AR(1) best (29.8\%) while MAE, RMSE and WMAPE favour the regressor models, which is why WMAPE is the headline.
+\end{enumerate}
+
+\begin{figure}[htb]
+\centering
+\safefig{figures/xgb/forecast_vs_actual.png}{\columnwidth}
+\caption{XGBoost one-step-ahead forecast against actual daily trips over the test year.}\label{fig:forecast}
+\end{figure}
+
+\subsection{Results by season}
+The two families are complementary (Table~\ref{tab:season}, Fig.~\ref{fig:wmape}). XGBoost is best in summer (MAE 180 against 208 for ARIMAX(8,1,2), 14\% lower) and fall (204 against 246, 17\% lower), but worse in winter (212 against 168, 25\% higher; ARX(1) is best at 156) and spring (297 against 272, 9\% higher).
+
+\begin{table}[htb]
+\centering\small
+\caption{WMAPE (\%) by season on the test year, with MAE (trips) in brackets for the compared models.}\label{tab:season}
+\setlength{\tabcolsep}{2pt}
+\begin{tabular}{lcccc}
+\toprule
+Model & Winter & Spring & Summer & Fall \\
+\midrule
+Same weekday & 62.9 (439) & 31.8 (525) & 20.5 (334) & 18.9 (438) \\
+AR(9) & 30.1 & 21.0 & 15.1 & 13.3 \\
+ARMA(9,2) & 29.7 & 21.1 & 14.9 & 12.6 \\
+ARX(1) & \textbf{22.4} (156) & 17.2 (283) & 13.9 (227) & 12.5 (289) \\
+ARMAX(9,2) & 24.1 (168) & \textbf{16.5} (272) & 12.8 (209) & 10.7 (248) \\
+ARIMAX(8,1,2) & 24.3 (169) & 16.6 (273) & 12.8 (208) & 10.6 (246) \\
+\midrule
+\textbf{XGBoost} & 30.4 (212) & 18.0 (297) & \textbf{11.0} (180) & \textbf{8.8} (204) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htb]
+\centering
+\safefig{figures/xgb/wmape_by_season.png}{0.95\columnwidth}
+\caption{WMAPE by season for the DSP baselines and XGBoost (test year).}\label{fig:wmape}
+\end{figure}
+
+Why XGBoost loses in winter was not tested. Plausible hypotheses are that the training data contain few winters and few extreme cold and snow combinations that trees can neither interpolate nor extrapolate, and that low winter volumes make the ratio target unstable. The anomaly analysis (Sec.~\ref{sec:anomaly}) supports the first: the largest misses are extreme winter days.
+
+\subsection{Effect of the regressors (DSP)}
+The weather variables have the expected relationship with trips (Table~\ref{tab:coef}). Warmer days have more trips, about 21 more for each extra degree, while wet and windy days have fewer, about 12 fewer per millimetre of precipitation and 4 fewer per km/h of wind. All three effects are significant at the 5\% level. Weekends are significantly quieter, with about 83 fewer trips than a weekday with the same weather. The snowfall and holiday estimates are negative as well, but neither is significant ($p = 0.35$ and $0.60$), probably because the training data contain only 115 snow days and 42 holidays.
+
+\begin{table}[htb]
+\centering\small
+\caption{Regression coefficients, ARMAX(9,2), training set. Standard errors are the \texttt{statsmodels} default.}\label{tab:coef}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrrr}
+\toprule
+Regressor & Estimate & Std.\ err. & $p$ \\
+\midrule
+Mean temp.\ (\textdegree C) & 21.16 & 1.73 & $<0.001$ \\
+Precipitation (mm) & $-11.82$ & 0.53 & $<0.001$ \\
+Snowfall (cm) & $-13.74$ & 14.61 & 0.347 \\
+Max wind (km/h) & $-4.40$ & 1.00 & $<0.001$ \\
+Weekend flag & $-83.27$ & 17.57 & $<0.001$ \\
+Holiday flag & $-13.75$ & 26.31 & 0.601 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{WHAT DRIVES RIDERSHIP}
+\label{sec:drivers}
+
+We ask which inputs the forecasts rely on, using ablation, permutation importance and TreeSHAP for XGBoost, and a regressor ablation for the DSP family.
+
+\subsection{Feature-group ablation}
+Table~\ref{tab:ablation} removes one feature group at a time from XGBoost and refits (five seeds; the full model has MAE $221.5\pm3.8$).
+
+\begin{table}[htb]
+\centering\small
+\caption{XGBoost test MAE with one feature group removed or kept alone (mean $\pm$ SD over five seeds).}\label{tab:ablation}
+\begin{tabular}{lrr}
+\toprule
+Configuration & MAE (trips) & vs.\ full \\
+\midrule
+Full model & $221.5\pm3.8$ & --- \\
+Drop lags & $317.3\pm5.4$ & $+95.9$ \\
+Drop weather & $269.3\pm1.1$ & $+47.9$ \\
+Drop calendar & $236.7\pm1.3$ & $+15.3$ \\
+Drop closures & $213.5\pm3.4$ & $-8.0$ \\
+\midrule
+Only lags & $277.4\pm0.9$ & \\
+Only calendar & $337.2\pm0.9$ & \\
+Only weather & $425.7\pm2.9$ & \\
+Only closures & $576.1\pm2.8$ & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Recent demand matters most, then weather, then calendar. Closures do not help: removing them lowered MAE by about 8 trips (roughly two seed standard deviations), so we find no evidence that closures improve the forecast. In ratio mode the 28-day mean still scales the target, so ``drop lags'' removes the day-to-day lag features only, not all recent-demand information. Permutation importance on the test year agrees (MAE increase when shuffled: lags $348\pm22$, weather $89\pm8$, calendar $48\pm6$, closures $7\pm3$); the top single features are \texttt{lag\_1} (225), \texttt{precipitation\_sum} (68), \texttt{roll\_mean\_7} (65), \texttt{temperature\_2m\_mean} (28), \texttt{month} (21) and \texttt{dow} (18). Correlated features share credit, so we quote group-level numbers.
+
+\begin{figure}[htb]
+\centering
+\begin{minipage}[t]{0.48\columnwidth}\centering
+\safefig{figures/importance/ablation.png}{\linewidth}
+\centerline{(a) Ablation}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.48\columnwidth}\centering
+\safefig{figures/importance/permutation_importance.png}{\linewidth}
+\centerline{(b) Permutation}
+\end{minipage}
+\caption{Feature-group ablation and permutation importance for XGBoost on the test year.}\label{fig:ablimp}
+\end{figure}
+
+\subsection{The same conclusion in the DSP family}
+We repeat the ablation for our final DSP model, ARMAX(9,2), with the same result (Table~\ref{tab:dspabl}). Most of the accuracy comes from the ARMA part itself: alone it reaches an MAE of 272 trips, and adding all six regressors brings this to about 225. Weather is the most useful group, and dropping it raises MAE by about 47 trips, close to the 48 for XGBoost. The calendar flags add little, probably because the model already looks back at the same weekday one week earlier. Closures make no difference here either.
+
+\begin{table}[htb]
+\centering\small
+\caption{DSP regressor ablation, regression with ARMA(9,2) errors (test year).}\label{tab:dspabl}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrrr}
+\toprule
+Configuration & MAE & WMAPE & vs.\ base \\
+\midrule
+Weather + calendar (base) & 224.5 & 14.24 & --- \\
++ closures & 224.6 & 14.25 & $+0.1$ \\
+Drop weather & 271.4 & 17.22 & $+46.9$ \\
+Drop calendar flags & 225.8 & 14.32 & $+1.3$ \\
+No regressors & 272.4 & 17.28 & $+47.9$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{How the factors act (TreeSHAP)}
+TreeSHAP contributions, converted to trips per day, show how much each group moves a day's forecast (Table~\ref{tab:shap}) and in which direction (Table~\ref{tab:cond}, Fig.~\ref{fig:shap}).
+
+\begin{table}[htb]
+\centering\small
+\caption{Mean absolute TreeSHAP contribution of each feature group (trips per day), by season.}\label{tab:shap}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrrrrr}
+\toprule
+Group & Win. & Spr. & Sum. & Fall & All \\
+\midrule
+Lags & 289 & 328 & 231 & 348 & 299 \\
+Weather & 73 & 163 & 111 & 171 & 130 \\
+Calendar & 37 & 76 & 35 & 84 & 58 \\
+Closures & 18 & 31 & 28 & 59 & 34 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htb]
+\centering\small
+\caption{Mean TreeSHAP contribution of a feature on days meeting a condition (trips per day, test year).}\label{tab:cond}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{llrr}
+\toprule
+Feature & Condition & Days & Mean \\
+\midrule
+Precip. & rain $\ge$ 5 mm & 86 & $-268$ \\
+Precip. & dry ($<$ 0.1 mm) & 135 & $+89$ \\
+Temp. & below 0\,\textdegree C & 62 & $-75$ \\
+Temp. & 0 to 10\,\textdegree C & 90 & $-73$ \\
+Temp. & 10 to 20\,\textdegree C & 105 & $+5$ \\
+Temp. & 20\,\textdegree C and above & 108 & $+61$ \\
+Snowfall & snow day & 53 & $-29$ \\
+Snowfall & no snow & 312 & $+2$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Rain is the largest single weather effect (about 270 fewer trips on rainy days, 90 more on dry days); warm days add about 60 trips and days below 10\,\textdegree C remove about 75. The snowfall feature's own contribution is small because temperature, rain and the seasonal terms already carry most of the winter signal, not because snow does not matter. The weekend contribution is exactly zero because the model splits on day of week instead, so it does not show that weekends have no effect. Weather matters most in spring and fall (about 165 to 170 trips) and least in winter (73), but contributions are in trips and winter volume is low.
+
+\begin{figure}[htb]
+\centering
+\begin{minipage}[t]{0.48\columnwidth}\centering
+\safefig{figures/importance/shap_groups_by_season.png}{\linewidth}
+\centerline{(a) By season}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.48\columnwidth}\centering
+\safefig{figures/importance/shap_dependence_weather.png}{\linewidth}
+\centerline{(b) Weather}
+\end{minipage}
+\caption{TreeSHAP summaries for XGBoost: contribution by season and group (a) and dependence on the weather features (b).}\label{fig:shap}
+\end{figure}
+
+\section{ANOMALY DETECTION AND EVENT ANALYSIS}
+\label{sec:anomaly}
+
+\subsection{Method}
+A day is anomalous when its forecast residual lies more than three robust standard deviations from normal. With the relative residual $r_t=(y_t-\hat y_t)/\max(\hat y_t,1)$, the robust $z$-score is
+\begin{equation}
+  z_t=\frac{r_t-\mathrm{med}(r)}{1.4826\,\mathrm{MAD}(r)},
+\end{equation}
+and a day is flagged when $|z_t|>3$. Median and MAD are used because the residuals are heavy-tailed and ordinary standard deviations would be inflated by the anomalies themselves \cite{bachechi2022}. Consecutive flagged days are grouped into episodes. Each flagged day is checked against weather (heavy rain $\ge$ 10 mm, mean temperature $\le -5$\,\textdegree C, snowfall, wind $\ge$ 40 km/h), holidays, closure load (top decile within the year) and the CMU academic calendar; Fisher exact tests compare flag rates across contexts. The forecast used is the XGBoost test-year forecast.
+
+\subsection{Results}
+The residuals have robust centre $-0.011$ and robust standard deviation $0.161$. \textbf{28 of 365 days (7.7\%) are flagged}, 15 surges and 13 drops, forming 12 episodes; a Gaussian would flag about 0.3\%, so the tails are heavy and concentrated in winter. The count depends on the threshold: 41 days at 2.5, 28 at 3.0, 20 at 3.5 and 14 at 4.0.
+
+\begin{figure}[htb]
+\centering
+\safefig{figures/anomalies/flagged_timeseries.png}{\columnwidth}
+\caption{Actual and forecast daily trips over the test year with flagged days marked.}\label{fig:flagged}
+\end{figure}
+
+\begin{table}[htb]
+\centering\small
+\caption{Flag rates by context (Fisher exact test of flagged versus other days).}\label{tab:enrich}
+\setlength{\tabcolsep}{2pt}
+\begin{tabular}{lrrrrr}
+\toprule
+Context & Days & Flag. & Rate & Other & $p$ \\
+ & & & (\%) & (\%) & \\
+\midrule
+Snow day & 53 & 12 & 22.6 & 5.1 & $<0.001$ \\
+Extreme cold & 30 & 11 & 36.7 & 5.1 & $<0.001$ \\
+Weekend & 105 & 9 & 8.6 & 7.3 & 0.67 \\
+Heavy rain & 42 & 4 & 9.5 & 7.4 & 0.55 \\
+Closures, top decile & 38 & 1 & 2.6 & 8.3 & 0.34 \\
+Holiday & 13 & 0 & 0.0 & 8.0 & 0.61 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Flags cluster in snow and extreme cold ($\le -5$\,\textdegree C), not on holidays, weekends, rainy days (heavy rain $\ge 10$ mm) or heavy-closure days. Because weather is already a model input, this means the model \emph{under-fits extreme winter conditions}, which matches its weak winter score. The effect of events is tested separately in Sec.~\ref{sec:events}.
+
+\begin{figure}[htb]
+\centering
+\begin{minipage}[t]{0.48\columnwidth}\centering
+\safefig{figures/anomalies/z_distribution.png}{\linewidth}
+\centerline{(a) $z$-scores}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.48\columnwidth}\centering
+\safefig{figures/anomalies/case_studies.png}{\linewidth}
+\centerline{(b) Case studies}
+\end{minipage}
+\caption{Distribution of robust $z$-scores (a) and case-study windows around flagged days (b).}\label{fig:cases}
+\end{figure}
+
+\subsection{Case studies}
+Table~\ref{tab:cases} lists the most extreme flagged days.
+
+\begin{table}[htb]
+\centering\small
+\caption{Most extreme flagged days (trips).}\label{tab:cases}
+\setlength{\tabcolsep}{2pt}
+\begin{tabular}{llrrrp{2.3cm}}
+\toprule
+Date & Day & Act. & Fcst. & $z$ & Context \\
+\midrule
+2026-01-12 & Mon & 1,459 & 459 & $+13.6$ & none \\
+2025-11-30 & Sun & 729 & 268 & $+10.7$ & snow 0.2 cm \\
+2026-01-13 & Tue & 1,543 & 609 & $+9.6$ & none \\
+2026-01-26 & Mon & 11 & 630 & $-6.0$ & extreme cold ($-10$\textdegree C) \\
+2026-02-20 & Fri & 1,648 & 850 & $+5.9$ & none \\
+2026-01-27 & Tue & 13 & 294 & $-5.9$ & extreme cold ($-13$\textdegree C) \\
+2026-01-25 & Sun & 41 & 464 & $-5.6$ & snow 20.9 cm, extreme cold \\
+2025-12-01 & Mon & 1,701 & 984 & $+4.6$ & none \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{25 Jan.\ to 1 Feb.\ 2026: an eight-day drop.} Trips fell to between 11 and 98 per day after a 20.9 cm snowstorm on 25 January (with 30 mm of precipitation) followed by daily mean temperatures of $-8$ to $-17$\,\textdegree C, against forecasts of 193 to 630. This looks like a near-total shutdown of the system. The model's weather terms are linear in temperature and learned from few such winter days, so it cannot forecast a collapse of this size.
+
+\textbf{11 to 16 Jan.\ 2026: a five-day surge.} Trips of 1,459 and 1,543 on 12 and 13 January in mid-winter are roughly three times the forecast ($z=+13.6$ and $+9.6$), and none of the checked weather, holiday or closure factors explains them. The jump coincides with the first day of classes of the spring 2026 semester at Carnegie Mellon (Monday, 12 January) \cite{cmu_calendar2526}, and POGOH's busiest stations are in the university area (Sec.~\ref{sec:eda}). The forecast is anchored to the very low counts of the preceding winter break (73 to 649 trips per day from 1 to 10 January), so the return of students appears as a surge. We did not verify this against rider-type or trip-duration records, so we treat it as one possible explanation. Once we compiled the event list we also found that the Steelers hosted the Houston Texans in an NFL Wild Card playoff game at Acrisure Stadium on Monday 12 January 2026. A major downtown event on the day of our largest surge is a second candidate, and the two may both contribute; we cannot separate them with daily counts. It also fits the per-station result below: 9 to 10 of the 10 stations deviate on 12 and 13 January, which is what a system-wide demand change looks like, whereas a data artifact or promotion at a single station would not.
+
+\textbf{Other flagged episodes.} The two-day surge on 30 Nov.\ and 1 Dec.\ 2025 (729 and 1,701 trips against forecasts of 268 and 984) follows the Thanksgiving week, when counts were 221 to 596 per day from 25 to 29 November; the forecast again lags the return of campus activity. The Steelers also played at home against the Bills on Sunday 30 November, which may add to the surge. A Steelers home game on 15 December falls inside the two-day drop, so the event did not offset the extreme cold. The two-day drop on 14 and 15 Dec.\ 2025 (113 and 151 trips against 505 and 685) coincides with $-10$ to $-11$\,\textdegree C and light snow, like the January shutdown. We found no explanation for the surge on 19 and 20 Feb.\ 2026 (1,497 and 1,648 against about 970 and 850). 19 March 2026 (\textbf{2,048} trips against a forecast of \textbf{1,257}) is the one day, besides 12 and 13 January, that every detector variant flags; none of the checked factors explains it and we found no calendar event for it. Nine of the 28 flagged days have none of the checked factors.
+
+\subsection{Per-station check}
+To ask whether anomalies are citywide or local, we scored the 10 busiest stations separately over the test year. The expected count of a station is the system forecast times its trailing 28-day share of system trips; a station-day is flagged when its robust $z$-score exceeds three and the miss is at least five trips, and a \emph{local} flag is the same test after subtracting the median deviation of all stations that day. On the 15 days when five or more of the 10 stations deviate, the system itself is also flagged, so these are citywide events: the snowstorm days of 25 to 28 January flag 9 or 10 of 10 stations, 14 and 15 December flag 9 and 10, and 12 and 13 January flag 9 and 10 (Fig.~\ref{fig:stations_anom}). On days when the system is not flagged, on average only 2.4\% of stations deviate. Local flags still occur: 153 station-days on 94 days, mostly drops. S~Bouquet Ave \& Sennott St has the most (37 local flags, 35 of them drops, several with zero trips), which suggests station outages or removals rather than demand, though we did not check service notices.
+
+\begin{figure}[htb]
+\centering
+\begin{minipage}[t]{0.48\columnwidth}\centering
+\safefig{figures/anomalies/station_flag_counts.png}{\linewidth}
+\centerline{(a) Local flags}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.48\columnwidth}\centering
+\safefig{figures/anomalies/station_heatmap.png}{\linewidth}
+\centerline{(b) Deviations}
+\end{minipage}
+\caption{Per-station anomaly scores over the test year: local flags per station (a) and station-day deviations (b).}\label{fig:stations_anom}
+\end{figure}
+
+\subsection{Robustness of the flags}
+Changing the detector changes how many days are flagged, not where. Using the same XGBoost forecast, scaling the robust statistics within each season gives 14 flagged days, using absolute instead of relative residuals gives 15, and raising the threshold to 3.5 gives 20 (baseline: 28). The season-scaled detector removes most winter flags (23 of the 28 baseline flags are in winter, 2 of 14 after seasonal scaling), so part of the winter concentration comes from the larger relative residuals at low counts, not only from weather. Only three days are flagged by all three variants and the baseline: 12 and 13 January and 19 March 2026. A three-year expanding-window backtest of the same forecaster (Nov.\ 2023 to Oct.\ 2026, 1,096 days) flags 55 days (5.0\%), 32 of them in winter, so the winter concentration is not specific to the test year. We did not run the detector on the DSP forecasts, so we cannot say which flags are robust to the choice of forecast family.
+
+\subsection{Event features: a separate test}
+\label{sec:events}
+We tested the event table (Sec.~\ref{sec:features}) in a separate run of the pipeline in which the four event features are added to XGBoost (29 instead of 25 features); the numbers in this subsection come from that run and not from the tables above.
+
+\textbf{Forecasting.} With events the test MAE is 220.9 (WMAPE 14.0\%). Removing the event features again changes MAE by $+0.7$ trips (five seeds, $\pm 1.6$), which is within seed noise. Their permutation importance is about zero ($-0.13\pm0.19$ trips) and events carry 1.9\% of the total gain. Events therefore add almost nothing to one-step-ahead forecasts. A likely reason is that only about 3\% of days have an event and yesterday's demand already carries most of the recent signal.
+
+\textbf{Anomalies.} In the event run the detector flags 21 days. Flagged days are more common on major-event days: 5 of 26 days (19.2\%) against 4.7\% on other days (Fisher $p=0.011$), and 5 of 31 event days of any size (16.1\%, $p=0.024$). The flagged event days include the Steelers Wild Card game (12 January 2026) and the home game on 30 November 2025. The NFL Draft (23 to 25 April 2026) was not flagged, and the 15 December 2025 home game was flagged as a drop caused by extreme cold. With few flagged days these tests have little power, so we use them to guide the case studies and not as proof. The 19 March and 20 February 2026 surges remain unexplained by any event in our list.
+
+\section{DISCUSSION, LIMITATIONS AND CONCLUSION}
+\label{sec:discussion}
+
+\subsection{What worked and what did not}
+\emph{Worked:} weather and calendar regressors (18\% lower MAE than the same models without them), a short lag structure, and the ratio target, which lets a tree model forecast a series that grew sixfold. Robust residual statistics gave an interpretable detector whose flags line up with snow and extreme cold.
+\emph{Did not work as expected:} gradient boosting did not beat the linear regression with ARMA errors overall, only in summer and fall. Closure features gave no gain in either family. Differencing and long lags added little once regressors were in. Event features added almost nothing to forecast accuracy (Sec.~\ref{sec:events}).
+\emph{Why it matters:} the best forecaster depends on the season, so an operator would do well to use the regression model in winter and spring and the boosted model in summer and fall, or to average them (untested).
+
+\subsection{Limitations}
+\textbf{One test year:} differences of a few trips between the best models are not meaningful; seed noise alone is 3 to 4 trips of MAE.
+\textbf{One-step-ahead with actual lags:} \texttt{lag\_1} alone is worth about 225 trips of MAE, so the models are largely ``yesterday plus weather''; multi-day forecasts would be harder.
+\textbf{Observed weather replaces a forecast} in both families, flattering both.
+\textbf{Closures are confounded} with trend and season, and our event list covers major downtown events only (no Pirates or Penguins games, university calendars or smaller events), so some flagged days remain unexplained
+\textbf{Anomalies depend on the forecast model:} a model weakness (extreme winter) creates flags, and one-step-ahead forecasts are anchored to the previous day, so a rebound after a shutdown can look like a surge; relative residuals on very low counts (11 to 98 trips) are extreme.
+\textbf{Single city and system:} effect sizes (for example 268 fewer trips on rainy days) do not transfer to other systems.
+\textbf{Training starts in the launch ramp-up;} a shorter window is not compared.
+\textbf{No seasonal ARIMA term:} the differenced ACF still shows spikes at lags 7, 14, 21 and 28, so a SARIMAX model might add a little accuracy; we did not test it.
+
+\subsection{Conclusion and future work}
+Daily POGOH ridership is well predicted by yesterday's demand plus weather: regression with ARMA errors and a tuned XGBoost model both cut the error of a same-weekday forecast roughly in half and tie at an MAE of about 224 trips (WMAPE 14.2\%), with complementary seasonal strengths. Weather is worth about 47 to 48 trips of MAE in both families, and closures add nothing measurable. The detector's flagged days concentrate in extreme winter weather, where the models under-predict the shutdown, plus a few surges that look like the return of students after a break, notably 12 and 13 January 2026, the only days besides one in March that every detector variant flags. A per-station check shows that these events are citywide, hitting 9 or 10 of the 10 busiest stations at once, while isolated station-level flags are mostly drops at one station. A separate test of 43 verified events finds that they do not improve forecasts but are over-represented among flagged days. Future work includes an ensemble across the two families, features for extreme cold and academic-calendar breaks, a multi-day forecast horizon, a more complete event calendar, and running the detector on the DSP forecasts to find the flags that survive a change of model.
+
+\textbf{Contributions.} A.~Goel: data exploration and the XGBoost model. A.~Dhawan: anomaly detection and the conclusion. Z.~Qiu: background and the DSP models. All authors contributed to editing the report and slides. Code, results and figures: \url{github.com/aadyagoel14/MLSP_Team3_Project}.
+
+\nocite{sohrabi2020,yang2023,pelaez2024,torres2024,isgandarov2025}
+\clearpage
+\bibliographystyle{IEEEbib}
+\bibliography{references}
+
+\end{document}
