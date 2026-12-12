@@ -19,7 +19,6 @@ differenced series.
 Input : data/processed/daily_panel_features.csv
 Output: figures/baselines/acf_pacf_train.png  (plus the readings printed to the console)
 
-Run from the repository root:  python 05a_order_selection.py
 """
 from pathlib import Path
 
@@ -31,13 +30,13 @@ from statsmodels.tsa.stattools import acf, pacf
 
 from metrics import chrono_split
 
-# ---------------------------------------------------------------- settings
+#  settings
 PANEL = Path("data/processed/daily_panel_features.csv")
 OUT_DIR = Path("figures/baselines")
 TEST_START = "2025-11-01"   # same split as 05_baselines.py
 N_LAGS = 35                 # number of lags examined (five weeks)
 
-# ---------------------------------------------------------------- 1. load the training data
+#  load the training data
 df = pd.read_csv(PANEL, parse_dates=["date"]).set_index("date")
 df = df.asfreq("D")
 train, test = chrono_split(df, test_start=TEST_START)
@@ -47,7 +46,7 @@ dy_train = y_train.diff().dropna()   # first difference: trips of a day minus tr
 
 print(f"Train: {len(y_train)} days, {y_train.index[0].date()} to {y_train.index[-1].date()}")
 
-# ---------------------------------------------------------------- 2. raw trips
+#  raw trips
 band_raw = 1.96 / np.sqrt(len(y_train))
 acf_raw = acf(y_train, nlags=N_LAGS)
 pacf_raw = pacf(y_train, nlags=N_LAGS, method="ywm")
@@ -67,7 +66,7 @@ for lag in range(1, N_LAGS + 1):
     else:
         break
 
-# ---------------------------------------------------------------- 3. first difference of the trips
+#  first difference of the trips
 band_diff = 1.96 / np.sqrt(len(dy_train))
 acf_diff = acf(dy_train, nlags=N_LAGS)
 pacf_diff = pacf(dy_train, nlags=N_LAGS, method="ywm")
@@ -86,7 +85,7 @@ for lag in range(1, N_LAGS + 1):
     else:
         break
 
-# ---------------------------------------------------------------- 4. print the readings
+# print the readings
 values = pd.DataFrame({
     "acf_raw": acf_raw[1:15],
     "pacf_raw": pacf_raw[1:15],
@@ -108,7 +107,7 @@ print("\n=== Orders for 05_baselines.py ===")
 print(f"Models without differencing (AR, ARMA, ARX, ARMAX): p = {p_raw}, q = {q_diff} (q borrowed from the differenced series)")
 print(f"Model with differencing (ARIMAX)                  : p = {p_diff}, d = 1, q = {q_diff}")
 
-# ---------------------------------------------------------------- 5. save the figure
+#  save the figure
 # bartlett_confint=False draws the same constant band (+-1.96 / sqrt(n)) that the rule uses
 fig, axes = plt.subplots(2, 2, figsize=(13, 7))
 plot_acf(y_train, lags=N_LAGS, zero=False, bartlett_confint=False, ax=axes[0, 0],
